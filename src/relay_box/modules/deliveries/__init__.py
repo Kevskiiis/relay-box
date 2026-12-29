@@ -1,0 +1,63 @@
+"""Public surface of the deliveries module."""
+
+from relay_box.modules.deliveries.repository import (
+    assign_delivery_lease,
+    count_active_backlog,
+    count_active_claims_for_fairness,
+    create_planned_delivery,
+    get_eligible_outbox_deliveries,
+    lock_delivery_for_worker,
+    oldest_eligible_delivery_age_seconds,
+    renew_delivery_lease,
+    settle_destination_changed_delivery,
+    settle_destination_changed_for_endpoint,
+)
+from relay_box.modules.deliveries.schemas import (
+    AttemptOutcome,
+    BlockerReason,
+    DeliveryAttemptPage,
+    DeliveryAttemptView,
+    DeliveryClaimRow,
+    DeliveryCompletionResult,
+    DeliveryError,
+    DeliveryPage,
+    DeliveryState,
+    DeliveryView,
+    ReplayResult,
+)
+from relay_box.modules.deliveries.service import (
+    DeliveryService,
+    complete_delivery_attempt,
+    compute_blocker,
+    compute_retry_delay_seconds,
+    release_waiting_deliveries_for_endpoint,
+)
+
+__all__ = [
+    "AttemptOutcome",
+    "BlockerReason",
+    "DeliveryAttemptPage",
+    "DeliveryAttemptView",
+    "DeliveryClaimRow",
+    "DeliveryCompletionResult",
+    "DeliveryError",
+    "DeliveryPage",
+    "DeliveryService",
+    "DeliveryState",
+    "DeliveryView",
+    "ReplayResult",
+    "assign_delivery_lease",
+    "complete_delivery_attempt",
+    "compute_blocker",
+    "compute_retry_delay_seconds",
+    "count_active_backlog",
+    "count_active_claims_for_fairness",
+    "create_planned_delivery",
+    "get_eligible_outbox_deliveries",
+    "lock_delivery_for_worker",
+    "oldest_eligible_delivery_age_seconds",
+    "release_waiting_deliveries_for_endpoint",
+    "renew_delivery_lease",
+    "settle_destination_changed_delivery",
+    "settle_destination_changed_for_endpoint",
+]

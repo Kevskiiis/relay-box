@@ -1,0 +1,145 @@
+[importlinter]
+root_package = relay_box
+include_external_packages = True
+
+[importlinter:contract:layers]
+name = Strict architectural layer direction
+type = layers
+layers =
+    relay_box.apps
+    relay_box.api
+    relay_box.modules
+    relay_box.infrastructure
+    relay_box.observability
+    relay_box.config | relay_box.core
+
+[importlinter:contract:foundation-pure]
+name = Pure config and core packages
+type = forbidden
+source_modules =
+    relay_box.config
+    relay_box.core
+forbidden_modules =
+    fastapi
+    starlette
+    relay_box.apps
+    relay_box.api
+    relay_box.modules
+    relay_box.worker
+    relay_box.infrastructure
+    relay_box.observability
+
+[importlinter:contract:modules-pure]
+name = Domain modules do not import HTTP boundary, apps, or worker
+type = forbidden
+source_modules =
+    relay_box.modules
+forbidden_modules =
+    fastapi
+    starlette
+    relay_box.apps
+    relay_box.api
+    relay_box.worker
+
+[importlinter:contract:module-dag-endpoints]
+name = Endpoints module has no sibling module dependencies
+type = forbidden
+source_modules =
+    relay_box.modules.endpoints
+forbidden_modules =
+    relay_box.modules.tenants
+    relay_box.modules.events
+    relay_box.modules.deliveries
+    relay_box.modules.dispatcher
+
+[importlinter:contract:module-dag-tenants]
+name = Tenants module has no sibling module dependencies
+type = forbidden
+source_modules =
+    relay_box.modules.tenants
+forbidden_modules =
+    relay_box.modules.endpoints
+    relay_box.modules.events
+    relay_box.modules.deliveries
+    relay_box.modules.dispatcher
+
+[importlinter:contract:module-dag-dispatcher]
+name = Dispatcher module has no sibling module dependencies
+type = forbidden
+source_modules =
+    relay_box.modules.dispatcher
+forbidden_modules =
+    relay_box.modules.tenants
+    relay_box.modules.endpoints
+    relay_box.modules.events
+    relay_box.modules.deliveries
+
+[importlinter:contract:module-dag-deliveries]
+name = Deliveries depends only on endpoints and dispatcher public surfaces
+type = forbidden
+source_modules =
+    relay_box.modules.deliveries
+forbidden_modules =
+    relay_box.modules.tenants
+    relay_box.modules.events
+    relay_box.modules.endpoints.repository
+    relay_box.modules.endpoints.service
+    relay_box.modules.dispatcher.repository
+    relay_box.modules.dispatcher.publisher
+
+[importlinter:contract:module-dag-events]
+name = Events depends only on sibling public surfaces
+type = forbidden
+source_modules =
+    relay_box.modules.events
+forbidden_modules =
+    relay_box.modules.tenants
+    relay_box.modules.endpoints.repository
+    relay_box.modules.endpoints.service
+    relay_box.modules.deliveries.repository
+    relay_box.modules.deliveries.service
+    relay_box.modules.dispatcher.repository
+    relay_box.modules.dispatcher.publisher
+
+[importlinter:contract:api-boundaries]
+name = API boundary never imports worker, publisher internals, or module repositories
+type = forbidden
+source_modules =
+    relay_box.api
+forbidden_modules =
+    relay_box.apps
+    relay_box.worker
+    relay_box.modules.tenants.repository
+    relay_box.modules.endpoints.repository
+    relay_box.modules.events.repository
+    relay_box.modules.deliveries.repository
+    relay_box.modules.dispatcher.repository
+    relay_box.modules.dispatcher.publisher
+
+[importlinter:contract:worker-isolation]
+name = Worker never imports apps, HTTP boundary, or module repositories
+type = forbidden
+source_modules =
+    relay_box.worker
+forbidden_modules =
+    relay_box.apps
+    relay_box.api
+    fastapi
+    starlette
+    relay_box.modules.tenants.repository
+    relay_box.modules.endpoints.repository
+    relay_box.modules.events.repository
+    relay_box.modules.deliveries.repository
+    relay_box.modules.dispatcher.repository
+    relay_box.modules.dispatcher.publisher
+
+[importlinter:contract:non-worker-apps-isolated]
+name = API, publisher, and operator CLI never import outbound worker transport
+type = forbidden
+source_modules =
+    relay_box.apps.api
+    relay_box.apps.publisher
+    relay_box.apps.operator_cli
+    relay_box.infrastructure
+forbidden_modules =
+    relay_box.worker

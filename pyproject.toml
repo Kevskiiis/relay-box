@@ -1,0 +1,64 @@
+[project]
+name = "relay-box"
+dynamic = ["version"]
+description = "Signed webhook delivery and dead-letter engine"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "alembic>=1.20.1",
+    "cryptography>=51.0.1",
+    "fastapi==0.168.5",
+    "httpx",
+    "opentelemetry-exporter-otlp-proto-http>=1.46.2",
+    "opentelemetry-sdk>=1.46.2",
+    "prometheus-client>=0.27.0",
+    "psycopg[binary,pool]>=3.3.11",
+    "pydantic==2.14.4",
+    "pydantic-settings",
+    "python-dotenv",
+    "redis>=8.2.1",
+    "structlog",
+    "uvicorn",
+]
+
+[project.scripts]
+relay-api = "relay_box.apps.api:main"
+relay-publisher = "relay_box.apps.publisher:main"
+relay-worker = "relay_box.apps.worker:main"
+relay-cli = "relay_box.apps.operator_cli:main"
+
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "VERSION"
+pattern = '^(?P<version>\S+)\s*$'
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/relay_box"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/VERSION", "/README.md", "/pyproject.toml", "/alembic.ini", "/src"]
+
+[dependency-groups]
+dev = [
+    "uvicorn[standard]>=0.30",
+    "ruff",
+    "mypy",
+    "import-linter",
+    "pytest",
+]
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.mypy]
+strict = true
+mypy_path = ["src"]
+packages = ["relay_box"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+markers = ["services: requires local PostgreSQL and a Redis Cluster"]
