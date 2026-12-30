@@ -37,9 +37,7 @@ async def insert_tenant(
     )
 
 
-async def lock_active_tenant(
-    connection: AsyncConnection[Row], tenant_id: UUID
-) -> bool:
+async def lock_active_tenant(connection: AsyncConnection[Row], tenant_id: UUID) -> bool:
     cursor = await connection.execute(
         "SELECT id FROM tenants WHERE id = %s AND active FOR UPDATE", (tenant_id,)
     )

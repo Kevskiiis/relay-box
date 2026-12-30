@@ -12,6 +12,7 @@ from relay_box.modules.deliveries import (
     compute_blocker,
     compute_retry_delay_seconds,
 )
+from relay_box.modules.deliveries import repository as repo
 from relay_box.modules.deliveries import service as delivery_service_module
 from relay_box.modules.endpoints import EndpointHealth
 
@@ -41,7 +42,6 @@ def test_retry_backoff_grows_within_bounds() -> None:
 def test_replay_idempotency_checked_before_eligibility_and_blocks_invalid_states(
     monkeypatch: MonkeyPatch,
 ) -> None:
-    repo = delivery_service_module.repository
     svc = DeliveryService(FakeDB(), b"k" * 32)  # type: ignore[arg-type]
     monkeypatch.setattr(repo, "acquire_replay_lock", AsyncMock())
     monkeypatch.setattr(repo, "apply_delivery_replay", AsyncMock())
@@ -85,11 +85,7 @@ def test_replay_idempotency_checked_before_eligibility_and_blocks_invalid_states
     monkeypatch.setattr(
         delivery_service_module,
         "get_endpoint_health_map",
-        AsyncMock(
-            return_value={
-                "ep-1": EndpointHealth("ep-1", "active", False, 1)
-            }
-        ),
+        AsyncMock(return_value={"ep-1": EndpointHealth("ep-1", "active", False, 1)}),
     )
     replayed = asyncio.run(svc.replay("tenant-a", "cred-1", "d-1", "op-3"))
     assert replayed.created is True and replayed.generation == 3
@@ -99,7 +95,6 @@ def test_replay_idempotency_checked_before_eligibility_and_blocks_invalid_states
 def test_complete_delivery_attempt_retries_then_dead_letters(
     monkeypatch: MonkeyPatch,
 ) -> None:
-    repo = delivery_service_module.repository
     delivery_id, token = uuid4(), uuid4()
     record_mock = AsyncMock(return_value=None)
     enqueue_mock = AsyncMock()
@@ -144,5 +139,7 @@ def test_complete_delivery_attempt_retries_then_dead_letters(
             max_attempts=3,
         )
     )
-    assert r2.committed is True and r2.retried is False and r2.new_state == "dead_letter"
+    assert (
+        r2.committed is True and r2.retried is False and r2.new_state == "dead_letter"
+    )
     enqueue_mock.assert_not_awaited()

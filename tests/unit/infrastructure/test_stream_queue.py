@@ -26,7 +26,13 @@ class FakeRedis:
         return ["0-0", list(self.entries), []]
 
     async def xpending(self, *args: Any) -> dict[str, Any]:
-        return {"pending": len(self.entries)}
+        return {
+            "pending": len(self.entries),
+            "min": self.entries[0][0] if self.entries else None,
+        }
+
+    async def xtrim(self, *args: Any, **kwargs: Any) -> int:
+        return 3
 
     async def xack(self, *args: Any) -> int:
         return 1
@@ -80,5 +86,22 @@ def test_stream_batch_isolates_invalid_messages() -> None:
         assert cursor == "0-0"
         assert len(reclaim_batch.jobs) == 1
         assert reclaim_batch.invalid_message_ids == ["2-0", "3-0"]
+
+    asyncio.run(check())
+
+
+def test_trim_consumed_before_refuses_when_pending_entries_exist() -> None:
+    async def check() -> None:
+        cluster = FakeCluster()
+        queue = DeliveryStream(cluster)  # type: ignore[arg-type]
+        cluster.client.entries = [
+            ("1-0", {"v": "1", "delivery_id": str(uuid4()), "generation": "1"})
+        ]
+        assert await queue.min_pending_message_id() == "1-0"
+        assert await queue.trim_consumed_before(100) == 0
+
+        cluster.client.entries = []
+        assert await queue.min_pending_message_id() is None
+        assert await queue.trim_consumed_before(100) == 3
 
     asyncio.run(check())

@@ -1,7 +1,6 @@
 """Structured stdout logging and recursive credential redaction."""
 
 import logging
-import sys
 from collections.abc import Mapping
 from typing import Any
 
@@ -72,5 +71,5 @@ def configure_logging(level: str) -> None:
         wrapper_class=structlog.make_filtering_bound_logger(
             logging.getLevelNamesMapping()[level]
         ),
-        logger_factory=structlog.PrintLoggerFactory(file=sys.stdout),
+        logger_factory=structlog.PrintLoggerFactory(),
     )

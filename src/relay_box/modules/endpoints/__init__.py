@@ -23,6 +23,7 @@ from relay_box.modules.endpoints.service import (
     get_endpoint_for_delivery_claim,
     purge_expired_previous_secrets,
     record_endpoint_delivery_outcome,
+    revoke_previous_secret,
 )
 
 __all__ = [
@@ -44,4 +45,5 @@ __all__ = [
     "list_matching_active_endpoints",
     "purge_expired_previous_secrets",
     "record_endpoint_delivery_outcome",
+    "revoke_previous_secret",
 ]

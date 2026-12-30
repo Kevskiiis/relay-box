@@ -3,14 +3,16 @@
 import asyncio
 import os
 import secrets
+from collections.abc import Sequence
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
+from psycopg import AsyncConnection
 
 from relay_box.config.settings import Settings
 from relay_box.core.security import SecretCipher, api_key_digest
-from relay_box.infrastructure.database import Database
+from relay_box.infrastructure.database import Database, Row
 from relay_box.infrastructure.redis import Cluster
 from relay_box.infrastructure.stream_queue import DeliveryStream
 from relay_box.modules.deliveries import (
@@ -52,12 +54,12 @@ def test_full_delivery_lifecycle_and_replay() -> None:
                 f"tenant-{uuid4().hex[:8]}", "ci-operator"
             )
             issued = await operator.issue(tenant_id, sorted(SCOPES), "ci-operator")
-            principal = await TenantAuthenticator(db).resolve(api_key_digest(issued.key))
+            principal = await TenantAuthenticator(db).resolve(
+                api_key_digest(issued.key)
+            )
             assert principal is not None and principal.tenant_id == str(tenant_id)
 
-            async def on_changed(
-                conn: object, tid: str, eid: str, rev: int
-            ) -> int:
+            async def on_changed(conn: object, tid: str, eid: str, rev: int) -> int:
                 return await settle_destination_changed_for_endpoint(
                     conn,  # type: ignore[arg-type]
                     tid,
@@ -65,9 +67,7 @@ def test_full_delivery_lifecycle_and_replay() -> None:
                     rev,
                 )
 
-            async def on_resumed(
-                conn: object, tid: str, eid: str, rev: int
-            ) -> int:
+            async def on_resumed(conn: object, tid: str, eid: str, rev: int) -> int:
                 return await release_waiting_deliveries_for_endpoint(
                     conn,  # type: ignore[arg-type]
                     tid,
@@ -116,9 +116,16 @@ def test_full_delivery_lifecycle_and_replay() -> None:
                 )
 
             # Publish from PostgreSQL outbox -> Redis Cluster stream
-            outbox = PostgresOutbox(
-                db, eligibility_checker=get_eligible_outbox_deliveries
-            )
+            async def check_eligibility(
+                conn: AsyncConnection[Row],
+                candidates: Sequence[tuple[UUID, int]],
+                require_due: bool,
+            ) -> set[tuple[UUID, int]]:
+                return await get_eligible_outbox_deliveries(
+                    conn, candidates, require_due=require_due
+                )
+
+            outbox = PostgresOutbox(db, eligibility_checker=check_eligibility)
             publisher = Publisher(outbox, stream)
             assert await publisher.run_once() >= 1
 

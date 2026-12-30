@@ -104,3 +104,97 @@ def test_redis_outage_or_limit_shared_across_api_instances(
             )
 
     asyncio.run(check())
+
+
+def test_stale_lease_token_cannot_complete_and_reconcile_rebuilds_lost_job() -> None:
+    async def check() -> None:
+        import secrets
+        from collections.abc import Sequence
+        from uuid import UUID
+
+        from psycopg import AsyncConnection
+
+        from relay_box.core.security import SecretCipher
+        from relay_box.infrastructure.database import Database, Row
+        from relay_box.modules.deliveries import (
+            complete_delivery_attempt,
+            get_eligible_outbox_deliveries,
+        )
+        from relay_box.modules.dispatcher import PostgresOutbox
+        from relay_box.modules.endpoints import EndpointService
+        from relay_box.modules.events import EventService
+        from relay_box.modules.tenants import SCOPES, TenantOperator
+
+        settings = Settings()
+        db = Database(settings.database)
+        cipher = SecretCipher({"v1": secrets.token_bytes(32)}, "v1")
+        cursor_key = secrets.token_bytes(32)
+        await db.open()
+        try:
+            operator = TenantOperator(db)
+            tenant_id = await operator.create_tenant(
+                f"recover-{uuid4().hex[:8]}", "ci-operator"
+            )
+            cred = await operator.issue(tenant_id, sorted(SCOPES), "ci-operator")
+            endpoints = EndpointService(db, cipher, cursor_key)
+            await endpoints.create(
+                str(tenant_id),
+                str(cred.credential_id),
+                "ep-rec-1",
+                "https://hooks.example.com/recover",
+                ["order.created"],
+            )
+            events = EventService(db)
+            accepted = await events.accept(
+                str(tenant_id), "evt-rec-1", "order.created", {"ok": True}
+            )
+            assert accepted.queued_deliveries == 1
+
+            async with db.transaction() as conn:
+                cur = await conn.execute(
+                    "SELECT id FROM deliveries WHERE tenant_id = %s AND event_id = %s",
+                    (tenant_id, accepted.event_id),
+                )
+                row = await cur.fetchone()
+                assert row is not None
+                delivery_id: UUID = row[0]
+                stale = await complete_delivery_attempt(
+                    conn,
+                    delivery_id,
+                    1,
+                    uuid4(),
+                    outcome_kind="success",
+                    http_status=200,
+                    latency_ms=5,
+                    response_snippet=b"",
+                    max_attempts=5,
+                )
+                assert stale.committed is False
+
+                # Simulate acknowledged publish followed by a wiped Redis stream.
+                await conn.execute(
+                    """
+                    UPDATE delivery_outbox
+                    SET published_at = now() - interval '10 minutes',
+                        last_reconciled_at = NULL
+                    WHERE tenant_id = %s AND delivery_id = %s
+                    """,
+                    (tenant_id, delivery_id),
+                )
+
+            async def checker(
+                conn: AsyncConnection[Row],
+                candidates: Sequence[tuple[UUID, int]],
+                require_due: bool,
+            ) -> set[tuple[UUID, int]]:
+                return await get_eligible_outbox_deliveries(
+                    conn, candidates, require_due=require_due
+                )
+
+            outbox = PostgresOutbox(db, eligibility_checker=checker)
+            recovered = await outbox.reconcile(limit=100)
+            assert recovered >= 1
+        finally:
+            await db.close()
+
+    asyncio.run(check())

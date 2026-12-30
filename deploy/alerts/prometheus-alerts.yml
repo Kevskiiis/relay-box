@@ -1,0 +1,81 @@
+groups:
+  - name: relay-box-delivery-pipeline
+    rules:
+      - alert: RelayOutboxBacklogAgeHigh
+        expr: relay_outbox_oldest_age_seconds > 60
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Outbox entries have waited longer than 60s for Redis publication
+          description: Check relay-publisher readiness and Redis Cluster health.
+
+      - alert: RelayOutboxPublishFailures
+        expr: rate(relay_outbox_publish_total{outcome="failed"}[5m]) > 0.1
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Outbox publisher is failing to enqueue jobs into Redis Streams
+          description: Inspect Redis Cluster slot coverage, memory, and network connectivity.
+
+      - alert: RelayQueuePendingHigh
+        expr: relay_queue_pending > 1000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: High unacknowledged Redis Streams pending entry count
+          description: Verify worker capacity, downstream latency, and consumer health.
+
+      - alert: RelayQueueInvalidMessages
+        expr: increase(relay_queue_invalid_messages_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Unsupported or malformed message detected on the delivery stream
+          description: Inspect queue_invalid_message logs before manual quarantine/ack.
+
+      - alert: RelayCircuitBreakerOpened
+        expr: increase(relay_endpoint_circuit_opened_total[15m]) >= 1
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: One or more webhook endpoint circuits opened
+          description: Review failing destination health and delivery attempt logs.
+
+      - alert: RelayDeliveryPermanentFailureSpike
+        expr: rate(relay_delivery_attempts_total{outcome="permanent"}[10m]) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Elevated rate of permanent webhook delivery failures
+          description: Check for broken destination URLs or expired receiver auth.
+
+      - alert: RelayDependencyErrors
+        expr: rate(relay_dependency_failures_total[5m]) > 0.05
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: Relay Box process is reporting dependency failures
+          description: Investigate PostgreSQL pool health or Redis Cluster availability.
+
+      - alert: RelayPublisherNotReady
+        expr: relay_publisher_ready == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Outbox publisher is not ready
+
+      - alert: RelayWorkerNotReady
+        expr: relay_worker_ready == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Delivery worker is not ready

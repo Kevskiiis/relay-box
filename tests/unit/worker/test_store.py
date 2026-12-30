@@ -141,7 +141,9 @@ def test_claim_enforces_fairness_and_builds_signed_payload(
     monkeypatch.setattr(
         worker_store_module,
         "get_event_for_delivery",
-        AsyncMock(return_value=EventDeliveryPayload("evt-1", "order.created", {"a": 1})),
+        AsyncMock(
+            return_value=EventDeliveryPayload("evt-1", "order.created", {"a": 1})
+        ),
     )
     state, claim = asyncio.run(store.claim(job))
     assert state == "claimed" and claim is not None

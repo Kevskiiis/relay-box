@@ -337,6 +337,47 @@ class PostgresOutbox:
                         )
         return recovered
 
+    async def prune_published(self, *, older_than_days: int, limit: int = 500) -> int:
+        """Delete bounded expired published outbox rows whose deliveries are terminal.
+
+        Uses eligibility_checker (when provided) so pending/retrying deliveries never
+        lose their reconciliation record.
+        """
+        if older_than_days < 1 or not 1 <= limit <= 5000:
+            raise ValueError("older_than_days must be >= 1 and limit within 1..5000")
+        async with self.database.transaction() as connection:
+            cursor = await connection.execute(
+                """
+                SELECT id, delivery_id, generation
+                FROM delivery_outbox
+                WHERE published_at IS NOT NULL
+                  AND published_at < now() - make_interval(days => %s)
+                ORDER BY published_at, id
+                LIMIT %s
+                FOR UPDATE SKIP LOCKED
+                """,
+                (older_than_days, limit),
+            )
+            rows = await cursor.fetchall()
+            if not rows:
+                return 0
+            candidates = [(row[1], int(row[2])) for row in rows]
+            still_active = (
+                await self._eligibility_checker(connection, candidates, False)
+                if self._eligibility_checker is not None
+                else set()
+            )
+            prunable_ids = [
+                row[0] for row in rows if (row[1], int(row[2])) not in still_active
+            ]
+            if not prunable_ids:
+                return 0
+            deleted = await connection.execute(
+                "DELETE FROM delivery_outbox WHERE id = ANY(%s::uuid[])",
+                (prunable_ids,),
+            )
+            return deleted.rowcount
+
     async def backlog_stats(self) -> OutboxBacklogStats:
         async with self.database.transaction() as connection:
             cursor = await connection.execute(

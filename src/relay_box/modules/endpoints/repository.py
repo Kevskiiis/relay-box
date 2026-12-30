@@ -338,7 +338,12 @@ async def lock_endpoint_secret_row(
     active_secret = EncryptedSecret(str(row[4]), bytes(row[5]), bytes(row[6]))
     previous_secret: EncryptedSecret | None = None
     grace_until: datetime | None = None
-    if bool(row[11]) and row[7] is not None and row[8] is not None and row[9] is not None:
+    if (
+        bool(row[11])
+        and row[7] is not None
+        and row[8] is not None
+        and row[9] is not None
+    ):
         previous_secret = EncryptedSecret(str(row[7]), bytes(row[8]), bytes(row[9]))
         grace_until = row[10]
     return (
@@ -420,6 +425,27 @@ async def update_circuit_on_failure(
             endpoint_id,
         ),
     )
+
+
+async def clear_previous_secret_for_endpoint(
+    connection: AsyncConnection[Row], tenant_id: str, endpoint_id: str
+) -> bool:
+    """Immediately clear the previous signing secret slot and bump endpoint version."""
+    cursor = await connection.execute(
+        """
+        UPDATE endpoints
+        SET previous_key_id = NULL,
+            previous_nonce = NULL,
+            previous_ciphertext = NULL,
+            previous_expires_at = NULL,
+            version = version + 1,
+            updated_at = now()
+        WHERE tenant_id = %s AND id = %s
+        RETURNING id
+        """,
+        (tenant_id, endpoint_id),
+    )
+    return await cursor.fetchone() is not None
 
 
 async def clear_expired_previous_secrets(

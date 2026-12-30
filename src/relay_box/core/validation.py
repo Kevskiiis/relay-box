@@ -9,6 +9,9 @@ MAX_SUBSCRIPTIONS_PER_ENDPOINT = 100
 MAX_PAGE_SIZE = 100
 DEFAULT_PAGE_SIZE = 25
 MAX_RESPONSE_SNIPPET_BYTES = 2048
+MAX_JSON_DEPTH = 32
+MAX_JSON_KEY_LENGTH = 256
+MAX_JSON_COLLECTION_SIZE = 1000
 
 EVENT_TYPE_PATTERN = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*\Z", re.ASCII)
 
@@ -63,10 +66,33 @@ def reject_json_constant(_value: str) -> None:
     raise ValueError("invalid JSON constant")
 
 
+def _validate_json_bounds(root: object) -> None:
+    """Enforce bounded depth, key length, and container size without recursion."""
+    stack: list[tuple[object, int]] = [(root, 1)]
+    while stack:
+        node, depth = stack.pop()
+        if isinstance(node, dict):
+            if depth > MAX_JSON_DEPTH or len(node) > MAX_JSON_COLLECTION_SIZE:
+                raise ValueError("JSON structure exceeds allowed bounds")
+            for key, value in node.items():
+                if not isinstance(key, str) or len(key) > MAX_JSON_KEY_LENGTH:
+                    raise ValueError("JSON key exceeds allowed length")
+                if isinstance(value, (dict, list)):
+                    stack.append((value, depth + 1))
+        elif isinstance(node, list):
+            if depth > MAX_JSON_DEPTH or len(node) > MAX_JSON_COLLECTION_SIZE:
+                raise ValueError("JSON structure exceeds allowed bounds")
+            for item in node:
+                if isinstance(item, (dict, list)):
+                    stack.append((item, depth + 1))
+
+
 def parse_strict_json(raw: bytes) -> object:
-    """Parse UTF-8 JSON rejecting duplicate keys and non-finite constants."""
-    return json.loads(
+    """Parse UTF-8 JSON rejecting duplicate keys, non-finite constants, and unbounded nesting."""
+    parsed = json.loads(
         raw,
         object_pairs_hook=reject_duplicate_json_keys,
         parse_constant=reject_json_constant,
     )
+    _validate_json_bounds(parsed)
+    return parsed

@@ -11,9 +11,7 @@ from relay_box.infrastructure.database import Row
 
 EndpointStatus = Literal["active", "paused"]
 
-DestinationChangedHook = Callable[
-    [AsyncConnection[Row], str, str, int], Awaitable[int]
-]
+DestinationChangedHook = Callable[[AsyncConnection[Row], str, str, int], Awaitable[int]]
 EndpointResumedHook = Callable[[AsyncConnection[Row], str, str, int], Awaitable[int]]
 
 

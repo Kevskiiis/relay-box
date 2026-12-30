@@ -18,14 +18,22 @@ class Runtime:
     telemetry: Telemetry
     database: Database | None
     redis: Cluster | None
+    rate_limit_redis: Cluster | None = None
     stopping: bool = False
+
+    @property
+    def limiter_redis(self) -> Cluster | None:
+        """Return dedicated rate-limit Redis cluster when configured, else primary."""
+        return (
+            self.rate_limit_redis if self.rate_limit_redis is not None else self.redis
+        )
 
     @property
     def enforce_limits(self) -> bool:
         settings = self.settings
         return settings.rate_limit.enabled and (
             settings.app.env == "production"
-            or self.redis is not None
+            or self.limiter_redis is not None
             or "enabled" in settings.rate_limit.model_fields_set
         )
 
@@ -50,7 +58,15 @@ async def api_runtime(settings: Settings) -> AsyncIterator[Runtime]:
         redis = Cluster(settings.redis) if settings.redis.cluster_nodes else None
         if redis:
             resources.push_async_callback(redis.close)
-        runtime = Runtime(settings, telemetry, database, redis)
+        limiter_redis = (
+            Cluster(settings.rate_limit_redis)
+            if settings.rate_limit_redis is not None
+            and settings.rate_limit_redis.cluster_nodes
+            else None
+        )
+        if limiter_redis:
+            resources.push_async_callback(limiter_redis.close)
+        runtime = Runtime(settings, telemetry, database, redis, limiter_redis)
         try:
             yield runtime
         finally:

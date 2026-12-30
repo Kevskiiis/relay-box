@@ -1,0 +1,18 @@
+services:
+  devcontainer:
+    image: mcr.microsoft.com/devcontainers/python:3.12
+    command: sleep infinity
+    volumes:
+      - ..:/workspaces/relay-box:cached
+    networks:
+      - default
+      - redis-cluster
+    environment:
+      RELAY_BOX_APP__ENV: development
+      RELAY_BOX_DATABASE__DSN: postgresql://relay_box:relay-box-dev@postgres:5432/relay_box
+      RELAY_BOX_REDIS__CLUSTER_NODES: '["redis://redis-1:7001","redis://redis-2:7002"]'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis-cluster-init:
+        condition: service_completed_successfully

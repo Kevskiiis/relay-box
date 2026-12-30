@@ -117,6 +117,11 @@ class Telemetry:
             "Unsupported or malformed messages seen on the delivery queue",
             registry=self.registry,
         )
+        self.queue_trimmed = Counter(
+            "relay_queue_trimmed",
+            "Already-consumed Redis stream entries trimmed safely",
+            registry=self.registry,
+        )
         self.circuit_opened = Counter(
             "relay_endpoint_circuit_opened",
             "Endpoint circuit breaker open transitions",

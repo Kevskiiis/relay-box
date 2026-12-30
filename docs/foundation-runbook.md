@@ -2,36 +2,27 @@
 
 ## What runs where
 
-- API: `python -m src.serve`. Uvicorn does not apply its own forwarding policy; Relay Box accepts forwarding only from the configured IP addresses or networks. The ingress must strip untrusted forwarding headers and set its own. Keep host allowlists exact, set the edge request size/deadline to match the application, and avoid exposing metrics and readiness through the public listener.
-- Worker: `python -m src.worker`. It does not import FastAPI, and it has no public listener. Optional Prometheus export binds only to loopback. Give only the future dispatcher access to a restricted public HTTPS egress path; infrastructure egress and sink/collector access should be explicit. Deploy network rules at the host/orchestrator, not in application settings.
-- Migrations: run `alembic -c alembic.ini upgrade head` once per deployment under the schema-owner role using `RELAY_BOX_DATABASE__MIGRATION_DSN`. Use separate runtime accounts with only connection, schema usage, and the table grants each process needs. Do not grant schema ownership, access to the migration table, or production synthetic-job privileges to the API. For production connections configure certificate verification and Redis ACL credentials/TLS appropriate for the infrastructure; loopback remapping is development-only.
+- API: `relay-api` (`python -m relay_box.apps.api`). Uvicorn does not apply its own forwarding policy; Relay Box accepts forwarding only from the configured IP addresses or networks. The ingress must strip untrusted forwarding headers and set its own. Keep host allowlists exact, set the edge request size/deadline to match the application, and avoid exposing metrics and readiness through the public listener.
+- Publisher: `relay-publisher` (`python -m relay_box.apps.publisher`). Claims due rows from `delivery_outbox` and publishes stable delivery IDs to Redis Streams. Optional Prometheus export binds only to loopback.
+- Worker: `relay-worker` (`python -m relay_box.apps.worker`). Does not import FastAPI and has no public listener. Optional Prometheus export binds only to loopback. Give only the delivery worker access to a restricted public HTTPS `:443` egress path; infrastructure egress and sink/collector access should be explicit. Deploy network rules at the host/orchestrator, not in application settings.
+- Operator CLI: `relay-cli` (`python -m relay_box.apps.operator_cli`). Used to create active tenants and issue or revoke scoped API keys.
+- Migrations: run `relay-migrate upgrade` once per deployment under the schema-owner role using `RELAY_BOX_DATABASE__MIGRATION_DSN`. Use separate runtime accounts with only connection, schema usage, and the table grants each process needs. Do not grant schema ownership or access to the migration table to runtime processes. For production connections configure certificate verification and Redis ACL credentials/TLS appropriate for the infrastructure; loopback remapping is development-only.
+
+See [docs/operations-runbook.md](./operations-runbook.md), [docs/queue-semantics.md](./queue-semantics.md), and [docs/security-owasp-mapping.md](./security-owasp-mapping.md) for the current Sprint 1 architecture, recovery procedures, and security controls.
 
 ### Local smoke
 
-After starting [Compose](../dev/README.md), in a shell with uv:
+After starting [Compose](../dev/README.md), run migrations and verify the API, publisher, and worker entrypoints:
 
 ```sh
 export RELAY_BOX_DATABASE__DSN='postgresql://relay_box:relay-box-dev@127.0.0.1:5432/relay_box'
 export RELAY_BOX_REDIS__CLUSTER_NODES='["redis://127.0.0.1:7001"]'
 export RELAY_BOX_REDIS__REMAP_HOST=127.0.0.1
-export RELAY_BOX_WORKER__SYNTHETIC_ENABLED=true
-uv run alembic upgrade head
-uv run python -m src.worker submit-synthetic 1aa9dd79-e84d-41bc-a343-7fe3343a41d8 --delay 2
-uv run python -m src.worker
+uv run relay-migrate upgrade
+uv run relay-api
 ```
 
-Start the API in a separate shell with the same PostgreSQL/Redis settings. Check
-`/healthz` and `/readyz`. Inspect the synthetic job in PostgreSQL:
-
-```sql
-SELECT id, attempts, outcome, finished_at FROM relay_work
-WHERE id = '1aa9dd79-e84d-41bc-a343-7fe3343a41d8';
-```
-
-A repeated submit with the same ID does not create another job. A synthetic job
-has no external side effect. It is disabled by default and prohibited in
-production. Tenant auth is a fail-closed dependency until a tenant resolver is
-implemented; there are no public tenant or delivery routes.
+Check `/healthz` and `/readyz`. Note: the historical decision section below documents the initial foundation design before Sprint 1 adopted Redis Streams with PostgreSQL outbox reconciliation.
 
 ## Decision: PostgreSQL owns delivery coordination
 

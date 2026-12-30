@@ -6,6 +6,7 @@ import secrets
 from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager
 
+import structlog
 import uvicorn
 from fastapi import APIRouter, FastAPI, Request
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
@@ -152,12 +153,12 @@ async def readiness(request: Request) -> dict[str, str]:
     if (
         runtime.stopping
         or runtime.database is None
-        or (runtime.enforce_limits and runtime.redis is None)
+        or (runtime.enforce_limits and runtime.limiter_redis is None)
     ):
         raise HTTPException(503)
     probes = {"postgres": runtime.database.ping()}
-    if runtime.enforce_limits and runtime.redis is not None:
-        probes["redis"] = runtime.redis.ping()
+    if runtime.enforce_limits and runtime.limiter_redis is not None:
+        probes["redis"] = runtime.limiter_redis.ping()
     results = await asyncio.gather(
         *(_probe(operation) for operation in probes.values())
     )
@@ -180,6 +181,11 @@ async def metrics(request: Request) -> Response:
     if len(supplied) != 1 or not secrets.compare_digest(
         supplied[0].encode("utf-8"), expected
     ):
+        structlog.get_logger().warning(
+            "metrics_auth_failed",
+            method=request.method,
+            route="/metrics",
+        )
         raise HTTPException(401, headers={"WWW-Authenticate": "Bearer"})
     return Response(
         generate_latest(runtime.telemetry.registry),

@@ -153,5 +153,30 @@ class DeliveryStream:
             return int(summary[0])
         return 0
 
+    async def min_pending_message_id(self) -> str | None:
+        """Return the oldest unacknowledged PEL message ID, or None when empty."""
+        summary = await self.cluster.client.xpending(STREAM, GROUP)
+        if isinstance(summary, dict):
+            min_id = summary.get("min")
+            return str(min_id) if min_id is not None else None
+        if isinstance(summary, (list, tuple)) and len(summary) >= 2 and summary[1]:
+            return str(summary[1])
+        return None
+
+    async def trim_consumed_before(self, max_len: int) -> int:
+        """Safely trim old entries without discarding any unacknowledged PEL message.
+
+        Returns 0 (refusing to trim) whenever the consumer group has pending entries
+        so in-flight or poisoned messages are never silently dropped.
+        """
+        if max_len < 1:
+            raise ValueError("max_len must be positive")
+        if await self.min_pending_message_id() is not None:
+            return 0
+        trimmed = await self.cluster.client.xtrim(
+            STREAM, maxlen=max_len, approximate=True
+        )
+        return int(trimmed)
+
     async def acknowledge(self, message_id: str) -> bool:
         return bool(await self.cluster.client.xack(STREAM, GROUP, message_id))

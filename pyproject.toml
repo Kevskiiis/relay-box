@@ -5,7 +5,6 @@ description = "Signed webhook delivery and dead-letter engine"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "alembic>=1.20.1",
     "cryptography>=51.0.1",
     "fastapi==0.168.5",
     "httpx",
@@ -26,6 +25,7 @@ relay-api = "relay_box.apps.api:main"
 relay-publisher = "relay_box.apps.publisher:main"
 relay-worker = "relay_box.apps.worker:main"
 relay-cli = "relay_box.apps.operator_cli:main"
+relay-migrate = "relay_box.apps.migrate:main"
 
 [build-system]
 requires = ["hatchling>=1.27,<2"]
@@ -39,7 +39,7 @@ pattern = '^(?P<version>\S+)\s*$'
 packages = ["src/relay_box"]
 
 [tool.hatch.build.targets.sdist]
-include = ["/VERSION", "/README.md", "/pyproject.toml", "/alembic.ini", "/src"]
+include = ["/VERSION", "/README.md", "/pyproject.toml", "/src"]
 
 [dependency-groups]
 dev = [
@@ -56,9 +56,12 @@ target-version = "py312"
 [tool.mypy]
 strict = true
 mypy_path = ["src"]
+explicit_package_bases = true
+namespace_packages = true
 packages = ["relay_box"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+addopts = "--import-mode=importlib"
 markers = ["services: requires local PostgreSQL and a Redis Cluster"]

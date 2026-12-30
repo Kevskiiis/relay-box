@@ -11,7 +11,9 @@ from relay_box.modules.dispatcher import (
 
 
 class FakeCursor:
-    def __init__(self, rows: list[tuple[Any, ...]] | None = None, rowcount: int = 0) -> None:
+    def __init__(
+        self, rows: list[tuple[Any, ...]] | None = None, rowcount: int = 0
+    ) -> None:
         self._rows = rows or []
         self.rowcount = rowcount
 
@@ -82,3 +84,30 @@ def test_failed_reschedules_with_bounded_backoff_and_reconcile_counts() -> None:
     )
     recovered = asyncio.run(PostgresOutbox(rec_db).reconcile(limit=50))  # type: ignore[arg-type]
     assert recovered == 3
+
+
+def test_prune_published_skips_active_deliveries_and_deletes_terminal() -> None:
+    active_delivery, terminal_delivery = uuid4(), uuid4()
+    active_outbox, terminal_outbox = uuid4(), uuid4()
+    db = ScriptedDB(
+        [
+            FakeCursor(
+                rows=[
+                    (active_outbox, active_delivery, 1),
+                    (terminal_outbox, terminal_delivery, 1),
+                ]
+            ),
+            FakeCursor(rowcount=1),
+        ]
+    )
+
+    async def checker(_conn: Any, _cands: Any, _due: bool) -> set[tuple[Any, int]]:
+        return {(active_delivery, 1)}
+
+    deleted = asyncio.run(
+        PostgresOutbox(db, eligibility_checker=checker).prune_published(  # type: ignore[arg-type]
+            older_than_days=14, limit=100
+        )
+    )
+    assert deleted == 1
+    assert db.queries[1][1] == ([terminal_outbox],)

@@ -12,4 +12,5 @@ cp "$checkout/scripts/smoke_api.py" "$smoke/smoke_api.py"
 cd "$smoke"
 "$smoke/venv/bin/python" smoke_api.py
 "$smoke/venv/bin/relay-cli" --help >/dev/null
-"$smoke/venv/bin/python" -c "import relay_box.apps.api, relay_box.apps.publisher, relay_box.apps.worker"
+"$smoke/venv/bin/relay-migrate" --help >/dev/null
+"$smoke/venv/bin/python" -c "import relay_box.apps.api, relay_box.apps.publisher, relay_box.apps.worker, relay_box.apps.migrate"

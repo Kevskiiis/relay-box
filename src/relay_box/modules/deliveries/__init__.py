@@ -31,6 +31,7 @@ from relay_box.modules.deliveries.service import (
     compute_blocker,
     compute_retry_delay_seconds,
     release_waiting_deliveries_for_endpoint,
+    settle_stale_destination_deliveries,
 )
 
 __all__ = [
@@ -60,4 +61,5 @@ __all__ = [
     "renew_delivery_lease",
     "settle_destination_changed_delivery",
     "settle_destination_changed_for_endpoint",
+    "settle_stale_destination_deliveries",
 ]

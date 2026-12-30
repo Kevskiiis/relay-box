@@ -101,6 +101,27 @@ async def record_endpoint_delivery_outcome(
     return CircuitUpdateResult(circuit_open=should_open, newly_opened=newly_opened)
 
 
+async def revoke_previous_secret(
+    database: Database,
+    tenant_id: str,
+    endpoint_id: str,
+    operator_id: str,
+) -> bool:
+    """Emergency operator action: immediately clear previous signing secret and audit."""
+    if not operator_id.strip() or len(operator_id) > 200:
+        raise ValueError("operator identity must be 1-200 characters")
+    async with database.transaction() as connection:
+        cleared = await repository.clear_previous_secret_for_endpoint(
+            connection, tenant_id, endpoint_id
+        )
+        if not cleared:
+            return False
+        await repository.insert_endpoint_audit(
+            connection, tenant_id, endpoint_id, operator_id, "revoke_previous_secret"
+        )
+        return True
+
+
 async def purge_expired_previous_secrets(
     database: Database, *, limit: int = 100
 ) -> int:
@@ -135,9 +156,7 @@ class EndpointService:
         binding = ["v1/endpoints", tenant, status, "created_at,id"]
         return encode_cursor(self.cursor_key, binding, position)
 
-    def _decode_cursor(
-        self, token: str, tenant: str, status: str | None
-    ) -> list[str]:
+    def _decode_cursor(self, token: str, tenant: str, status: str | None) -> list[str]:
         binding = ["v1/endpoints", tenant, status, "created_at,id"]
         try:
             position = decode_cursor(self.cursor_key, token, binding)

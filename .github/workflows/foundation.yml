@@ -17,10 +17,10 @@ jobs:
       - run: uv sync --locked
       - run: |
           uv lock --check
-          uv run ruff check src tests scripts
-          uv run ruff format --check src tests scripts
-          uv run mypy src/relay_box tests scripts
-          uv run lint-imports
+          uv run ruff check src tests scripts examples
+          uv run ruff format --check src tests scripts examples
+          uv run mypy src/relay_box tests scripts examples
+          PYTHONPATH=src uv run lint-imports
           uv run pytest -q -m 'not services'
       - run: sh scripts/check-package.sh
 
@@ -46,15 +46,15 @@ jobs:
           docker compose -f dev/docker-compose.yml wait redis-cluster-init
           timeout 60 sh -c 'until docker compose -f dev/docker-compose.yml exec -T postgres pg_isready -h 127.0.0.1 -U relay_box; do sleep 1; done'
       - run: |
-          uv run alembic upgrade 0001_work_intent
-          uv run alembic upgrade head
+          uv run relay-migrate upgrade --target 0001_work_intent
+          uv run relay-migrate upgrade
           uv run pytest -q -m services
       - run: |
           docker compose -f dev/docker-compose.yml down
           docker compose -f dev/docker-compose.yml up -d
           docker compose -f dev/docker-compose.yml wait redis-cluster-init
           timeout 60 sh -c 'until docker compose -f dev/docker-compose.yml exec -T postgres pg_isready -h 127.0.0.1 -U relay_box; do sleep 1; done'
-          uv run alembic current --check-heads
+          uv run relay-migrate status
           uv run pytest -q -m services
       - run: |
           replica_port=$(docker compose -f dev/docker-compose.yml exec -T redis-1 redis-cli -p 7001 cluster nodes | awk '$3 ~ /slave/ {split($2, parts, "[:@]"); print parts[2]; exit}')

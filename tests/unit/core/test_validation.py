@@ -39,6 +39,23 @@ def test_header_and_strict_json_validation() -> None:
         parse_strict_json(b'{"a":Infinity}')
 
 
+def test_strict_json_enforces_depth_key_and_collection_bounds() -> None:
+    deep = ("[" * 33) + "1" + ("]" * 33)
+    with pytest.raises(ValueError, match="bounds"):
+        parse_strict_json(deep.encode("ascii"))
+
+    valid_deep = ("[" * 32) + "1" + ("]" * 32)
+    assert isinstance(parse_strict_json(valid_deep.encode("ascii")), list)
+
+    long_key = '{"' + ("k" * 257) + '": 1}'
+    with pytest.raises(ValueError, match="key"):
+        parse_strict_json(long_key.encode("ascii"))
+
+    wide_array = "[" + ",".join("0" for _ in range(1001)) + "]"
+    with pytest.raises(ValueError, match="bounds"):
+        parse_strict_json(wide_array.encode("ascii"))
+
+
 def test_cursor_hmac_binding_and_tamper_detection() -> None:
     key = b"k" * 32
     token = encode_cursor(key, ["v1/deliveries", "tenant-a"], ["2026-01-01", "id-1"])

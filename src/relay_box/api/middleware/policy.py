@@ -4,7 +4,7 @@ import asyncio
 import ipaddress
 from time import monotonic
 from typing import TYPE_CHECKING, cast
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 import structlog
 from starlette.datastructures import Headers, MutableHeaders
@@ -24,8 +24,23 @@ from relay_box.core.validation import parse_strict_json
 if TYPE_CHECKING:
     from uvicorn._types import ASGI3Application
 
-_PROBES = {"/health", "/healthz", "/readyz", "/metrics"}
+_PROBES = {"/health", "/healthz", "/readyz"}
 _METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
+_CORS_ALLOWED_METHODS = ["GET", "HEAD", "OPTIONS", "PATCH", "POST"]
+_BODYLESS_V1_SUFFIXES = ("/rotate-secret", "/replay")
+_JSON_MUTATION_METHODS = {"POST", "PATCH"}
+_FORBIDDEN_QUERY_PARAMS = frozenset(
+    {
+        "api_key",
+        "apikey",
+        "access_token",
+        "token",
+        "secret",
+        "signing_secret",
+        "authorization",
+        "password",
+    }
+)
 _QUOTA_HEADERS = {"x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset"}
 
 
@@ -47,6 +62,31 @@ def _allowed_host(headers: Headers, allowlist: tuple[str, ...]) -> bool:
         return False
     return host is not None and any(
         host == item.lower().strip("[]") for item in allowlist
+    )
+
+
+def _has_forbidden_query_param(raw_query: bytes) -> bool:
+    if not raw_query:
+        return False
+    decoded = raw_query.decode("latin-1")
+    return any(
+        name.lower() in _FORBIDDEN_QUERY_PARAMS
+        for name, _value in parse_qsl(decoded, keep_blank_values=True)
+    )
+
+
+def _is_bodyless_v1_route(path: str) -> bool:
+    return path.startswith("/v1/") and path.endswith(_BODYLESS_V1_SUFFIXES)
+
+
+def _has_valid_json_headers(headers: Headers) -> bool:
+    content_types = headers.getlist("content-type")
+    encodings = headers.getlist("content-encoding")
+    return (
+        len(content_types) == 1
+        and content_types[0].split(";", 1)[0].strip().lower() == "application/json"
+        and len(encodings) <= 1
+        and (not encodings or encodings[0].lower() == "identity")
     )
 
 
@@ -97,6 +137,64 @@ async def _read_body(
         ) from None
 
 
+async def _validate_v1_payload(
+    request: Request,
+    data: bytes,
+    scope: Scope,
+    receive: Receive,
+    send: Send,
+) -> bool:
+    """Validate query hygiene, bodyless routes, media types, and strict JSON.
+
+    Returns True when the request may proceed, False when an error was sent.
+    """
+    path = request.url.path
+    if not path.startswith("/v1/"):
+        return True
+    if _has_forbidden_query_param(scope.get("query_string", b"")):
+        structlog.get_logger().warning("query_secret_rejected", method=request.method)
+        await error_response(
+            request,
+            400,
+            ErrorCode.BAD_REQUEST,
+            "Credentials are not allowed in query parameters.",
+        )(scope, receive, send)
+        return False
+    if _is_bodyless_v1_route(path):
+        if data:
+            await error_response(
+                request,
+                400,
+                ErrorCode.BAD_REQUEST,
+                "Unexpected request body.",
+            )(scope, receive, send)
+            return False
+        return True
+    # Reject explicit non-JSON Content-Type even on empty bodies while leaving
+    # headerless unauthorized requests to fail with 401/403 in route dependencies.
+    has_supplied_content_type = bool(request.headers.getlist("content-type"))
+    expects_json = data or (
+        request.method in _JSON_MUTATION_METHODS and has_supplied_content_type
+    )
+    if expects_json and not _has_valid_json_headers(request.headers):
+        await error_response(
+            request,
+            415,
+            ErrorCode.UNSUPPORTED_MEDIA_TYPE,
+            "Unsupported media type.",
+        )(scope, receive, send)
+        return False
+    if data:
+        try:
+            parse_strict_json(data)
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            await error_response(request, 400, ErrorCode.BAD_REQUEST, "Invalid JSON.")(
+                scope, receive, send
+            )
+            return False
+    return True
+
+
 class _Admission:
     def __init__(self, app: ASGIApp, runtime: Runtime) -> None:
         self.app = app
@@ -140,30 +238,9 @@ class _Admission:
             return
         if data is None:
             return
-        if request.url.path.startswith("/v1/") and data:
-            content_types = request.headers.getlist("content-type")
-            encodings = request.headers.getlist("content-encoding")
-            if (
-                len(content_types) != 1
-                or content_types[0].split(";", 1)[0].strip().lower()
-                != "application/json"
-                or len(encodings) > 1
-                or (encodings and encodings[0].lower() != "identity")
-            ):
-                await error_response(
-                    request,
-                    415,
-                    ErrorCode.UNSUPPORTED_MEDIA_TYPE,
-                    "Unsupported media type.",
-                )(scope, receive, send)
-                return
-            try:
-                parse_strict_json(data)
-            except (ValueError, UnicodeDecodeError, RecursionError):
-                await error_response(
-                    request, 400, ErrorCode.BAD_REQUEST, "Invalid JSON."
-                )(scope, receive, send)
-                return
+        if not await _validate_v1_payload(request, data, scope, receive, send):
+            return
+
         replayed = False
 
         async def replay() -> Message:
@@ -191,7 +268,7 @@ class _ObservedPolicy:
         self.app = CORSMiddleware(
             _Admission(app, runtime),
             allow_origins=runtime.settings.app.cors_origins,
-            allow_methods=sorted(_METHODS),
+            allow_methods=_CORS_ALLOWED_METHODS,
             allow_headers=[
                 "Authorization",
                 "Content-Type",
@@ -230,6 +307,9 @@ class _ObservedPolicy:
                 if not _allowed_host(
                     request.headers, self.runtime.settings.app.allowed_hosts
                 ):
+                    structlog.get_logger().warning(
+                        "request_rejected_host", method=method
+                    )
                     await error_response(
                         request, 400, ErrorCode.BAD_REQUEST, "Invalid Host header."
                     )(scope, receive, observe)

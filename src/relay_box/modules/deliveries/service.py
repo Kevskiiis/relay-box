@@ -50,9 +50,7 @@ def compute_retry_delay_seconds(
     )
 
 
-def _row_to_view(
-    row: tuple[Any, ...], blocker: BlockerReason | None
-) -> DeliveryView:
+def _row_to_view(row: tuple[Any, ...], blocker: BlockerReason | None) -> DeliveryView:
     return DeliveryView(
         id=str(row[0]),
         event_id=str(row[1]),
@@ -68,6 +66,35 @@ def _row_to_view(
         completed_at=row[12],
         blocker=blocker,
     )
+
+
+async def settle_stale_destination_deliveries(
+    database: Database, *, limit: int = 100
+) -> int:
+    """Settle unsent deliveries whose destination URL revision is obsolete."""
+    if not 1 <= limit <= 500:
+        raise ValueError("limit must be between 1 and 500")
+    settled = 0
+    async with database.transaction() as connection:
+        candidates = await repository.list_pending_endpoint_revisions(connection, limit)
+        by_tenant: dict[str, set[str]] = {}
+        for tenant_id, endpoint_id, _revision in candidates:
+            by_tenant.setdefault(tenant_id, set()).add(endpoint_id)
+        for tenant_id, endpoint_ids in by_tenant.items():
+            health_map = await get_endpoint_health_map(
+                connection, tenant_id, sorted(endpoint_ids)
+            )
+            for endpoint_id, health in health_map.items():
+                if settled >= limit:
+                    return settled
+                settled += await repository.settle_destination_changed_for_endpoint(
+                    connection,
+                    tenant_id,
+                    endpoint_id,
+                    health.destination_revision,
+                    limit=limit - settled,
+                )
+    return settled
 
 
 async def release_waiting_deliveries_for_endpoint(
@@ -234,7 +261,9 @@ class DeliveryService:
             row = await repository.find_delivery_row(connection, tenant, delivery_id)
             if row is None:
                 raise DeliveryError(404)
-            health_map = await get_endpoint_health_map(connection, tenant, [str(row[2])])
+            health_map = await get_endpoint_health_map(
+                connection, tenant, [str(row[2])]
+            )
         health = health_map.get(str(row[2]))
         blocker = compute_blocker(
             int(row[3]),

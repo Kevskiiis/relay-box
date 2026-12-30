@@ -12,8 +12,9 @@ from relay_box.modules.endpoints import (
     EndpointService,
     EndpointView,
     record_endpoint_delivery_outcome,
+    revoke_previous_secret,
 )
-from relay_box.modules.endpoints import service as endpoint_service_module
+from relay_box.modules.endpoints import repository as repo
 
 
 def _view(
@@ -63,7 +64,9 @@ def test_mutate_rejects_wildcard_and_weak_etags() -> None:
     service = EndpointService(FakeDB(), cipher, b"c" * 32)  # type: ignore[arg-type]
     for bad in ("*", 'W/"1"'):
         with pytest.raises(EndpointError) as exc:
-            asyncio.run(service.mutate("t", "a", str(uuid4()), bad, {"status": "paused"}))
+            asyncio.run(
+                service.mutate("t", "a", str(uuid4()), bad, {"status": "paused"})
+            )
         assert exc.value.status == 412
 
 
@@ -80,7 +83,6 @@ def test_url_change_and_resume_hooks_fire_and_rotation_blocks_overlap(
         on_destination_changed=changed_hook,
         on_endpoint_resumed=resumed_hook,
     )
-    repo = endpoint_service_module.repository
     current = _view(version=1, status="paused", circuit_open=True, revision=1)
     updated_url = _view(version=2, url="https://hooks.example.com/b", revision=2)
     updated_resume = _view(version=2, status="active", circuit_open=False, revision=1)
@@ -88,7 +90,9 @@ def test_url_change_and_resume_hooks_fire_and_rotation_blocks_overlap(
     monkeypatch.setattr(repo, "update_endpoint_config", AsyncMock())
     monkeypatch.setattr(repo, "insert_endpoint_audit", AsyncMock())
     monkeypatch.setattr(
-        repo, "lock_endpoint_with_rotation_state", AsyncMock(return_value=(current, False))
+        repo,
+        "lock_endpoint_with_rotation_state",
+        AsyncMock(return_value=(current, False)),
     )
     monkeypatch.setattr(repo, "find_endpoint", AsyncMock(return_value=updated_url))
     result = asyncio.run(
@@ -108,7 +112,9 @@ def test_url_change_and_resume_hooks_fire_and_rotation_blocks_overlap(
     resumed_hook.assert_awaited_once()
 
     monkeypatch.setattr(
-        repo, "lock_endpoint_with_rotation_state", AsyncMock(return_value=(current, True))
+        repo,
+        "lock_endpoint_with_rotation_state",
+        AsyncMock(return_value=(current, True)),
     )
     with pytest.raises(EndpointError) as exc:
         asyncio.run(service.mutate("t", "actor", current.id, '"1"', None))
@@ -116,7 +122,6 @@ def test_url_change_and_resume_hooks_fire_and_rotation_blocks_overlap(
 
 
 def test_circuit_breaker_opens_at_threshold(monkeypatch: MonkeyPatch) -> None:
-    repo = endpoint_service_module.repository
     update_mock = AsyncMock()
     monkeypatch.setattr(repo, "lock_circuit_state", AsyncMock(return_value=(False, 4)))
     monkeypatch.setattr(repo, "update_circuit_on_failure", update_mock)
@@ -134,3 +139,36 @@ def test_circuit_breaker_opens_at_threshold(monkeypatch: MonkeyPatch) -> None:
     assert outcome.newly_opened is True
     assert update_mock.await_args is not None
     assert update_mock.await_args.args[3:6] == (5, True, True)
+
+
+def test_emergency_revoke_previous_secret_audits_and_handles_missing(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    clear_mock = AsyncMock(return_value=True)
+    audit_mock = AsyncMock()
+    monkeypatch.setattr(repo, "clear_previous_secret_for_endpoint", clear_mock)
+    monkeypatch.setattr(repo, "insert_endpoint_audit", audit_mock)
+
+    assert (
+        asyncio.run(
+            revoke_previous_secret(FakeDB(), "tenant-a", "ep-1", "sec-ops")  # type: ignore[arg-type]
+        )
+        is True
+    )
+    clear_mock.assert_awaited_once()
+    audit_mock.assert_awaited_once()
+    assert audit_mock.await_args is not None
+    assert audit_mock.await_args.args[4] == "revoke_previous_secret"
+
+    clear_mock.return_value = False
+    audit_mock.reset_mock()
+    assert (
+        asyncio.run(
+            revoke_previous_secret(FakeDB(), "tenant-a", "ep-missing", "sec-ops")  # type: ignore[arg-type]
+        )
+        is False
+    )
+    audit_mock.assert_not_awaited()
+
+    with pytest.raises(ValueError):
+        asyncio.run(revoke_previous_secret(FakeDB(), "tenant-a", "ep-1", "   "))  # type: ignore[arg-type]

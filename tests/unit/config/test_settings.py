@@ -8,6 +8,7 @@ from pytest import MonkeyPatch
 from relay_box.config.settings import (
     DeliveryPolicySettings,
     DispatcherSettings,
+    RetentionSettings,
     SecretSettings,
     Settings,
     WorkerSettings,
@@ -66,3 +67,69 @@ def test_delivery_dispatcher_and_worker_timing_bounds() -> None:
         WorkerSettings(lease_seconds=30, max_lease_seconds=20)
     with pytest.raises(ValidationError):
         WorkerSettings(lease_seconds=30, lease_renew_seconds=30)
+
+
+@pytest.mark.parametrize(
+    "bad_origin",
+    [
+        "http://ui.example",
+        "https://ui.example/path",
+        "https://ui.example?q=1",
+        "https://ui.example#frag",
+        "*",
+    ],
+)
+def test_production_rejects_invalid_cors_origins(
+    monkeypatch: MonkeyPatch, bad_origin: str
+) -> None:
+    monkeypatch.setenv("RELAY_BOX_APP__ENV", "production")
+    monkeypatch.setenv("RELAY_BOX_APP__ALLOWED_HOSTS", '["relay.example"]')
+    monkeypatch.setenv("RELAY_BOX_APP__CORS_ORIGINS", json.dumps([bad_origin]))
+    monkeypatch.setenv(
+        "RELAY_BOX_DATABASE__DSN", "postgresql://relay:test-secret@db/relay"
+    )
+    monkeypatch.setenv("RELAY_BOX_REDIS__CLUSTER_NODES", '["redis://redis-1:7001"]')
+    with pytest.raises(ValidationError):
+        Settings()
+
+
+def test_production_accepts_exact_https_cors_origin(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("RELAY_BOX_APP__ENV", "production")
+    monkeypatch.setenv("RELAY_BOX_APP__ALLOWED_HOSTS", '["relay.example"]')
+    monkeypatch.setenv("RELAY_BOX_APP__CORS_ORIGINS", '["https://ui.example"]')
+    monkeypatch.setenv(
+        "RELAY_BOX_DATABASE__DSN", "postgresql://relay:test-secret@db/relay"
+    )
+    monkeypatch.setenv("RELAY_BOX_REDIS__CLUSTER_NODES", '["redis://redis-1:7001"]')
+    assert Settings().app.cors_origins == ("https://ui.example",)
+
+
+def test_retention_and_separate_rate_limit_redis_settings(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    defaults = RetentionSettings()
+    assert defaults.stream_trim_enabled is False
+    with pytest.raises(ValidationError):
+        RetentionSettings(outbox_published_retention_days=0)
+    with pytest.raises(ValidationError):
+        RetentionSettings(stream_max_len=10)
+
+    monkeypatch.setenv("RELAY_BOX_APP__ENV", "production")
+    monkeypatch.setenv("RELAY_BOX_APP__ALLOWED_HOSTS", '["relay.example"]')
+    monkeypatch.setenv(
+        "RELAY_BOX_DATABASE__DSN", "postgresql://relay:test-secret@db/relay"
+    )
+    monkeypatch.setenv("RELAY_BOX_REDIS__CLUSTER_NODES", '["redis://queue-1:7001"]')
+    monkeypatch.setenv(
+        "RELAY_BOX_RATE_LIMIT_REDIS__CLUSTER_NODES", '["redis://limit-1:7001"]'
+    )
+    monkeypatch.setenv("RELAY_BOX_RATE_LIMIT_REDIS__REMAP_HOST", "127.0.0.1")
+    with pytest.raises(ValidationError, match="remapping"):
+        Settings()
+
+    monkeypatch.delenv("RELAY_BOX_RATE_LIMIT_REDIS__REMAP_HOST")
+    parsed = Settings()
+    assert parsed.rate_limit_redis is not None
+    assert parsed.rate_limit_redis.cluster_nodes[0].get_secret_value().host == "limit-1"

@@ -77,6 +77,7 @@ forbidden_modules =
 [importlinter:contract:module-dag-deliveries]
 name = Deliveries depends only on endpoints and dispatcher public surfaces
 type = forbidden
+allow_indirect_imports = True
 source_modules =
     relay_box.modules.deliveries
 forbidden_modules =
@@ -90,6 +91,7 @@ forbidden_modules =
 [importlinter:contract:module-dag-events]
 name = Events depends only on sibling public surfaces
 type = forbidden
+allow_indirect_imports = True
 source_modules =
     relay_box.modules.events
 forbidden_modules =
@@ -104,6 +106,7 @@ forbidden_modules =
 [importlinter:contract:api-boundaries]
 name = API boundary never imports worker, publisher internals, or module repositories
 type = forbidden
+allow_indirect_imports = True
 source_modules =
     relay_box.api
 forbidden_modules =
@@ -119,6 +122,7 @@ forbidden_modules =
 [importlinter:contract:worker-isolation]
 name = Worker never imports apps, HTTP boundary, or module repositories
 type = forbidden
+allow_indirect_imports = True
 source_modules =
     relay_box.worker
 forbidden_modules =

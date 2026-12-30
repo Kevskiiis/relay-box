@@ -4,6 +4,7 @@ import base64
 import json
 from ipaddress import ip_network
 from typing import Annotated, Literal, Self
+from urllib.parse import urlsplit
 
 from pydantic import (
     BaseModel,
@@ -259,6 +260,17 @@ class WorkerSettings(ConfigGroup):
         return self
 
 
+class RetentionSettings(ConfigGroup):
+    """Bounded maintenance retention settings; stream trimming is opt-in."""
+
+    delivered_retention_days: PositiveInt = 30
+    dead_letter_retention_days: PositiveInt = 90
+    outbox_published_retention_days: PositiveInt = 14
+    cleanup_batch_size: Annotated[int, Field(ge=1, le=5000)] = 500
+    stream_trim_enabled: bool = False
+    stream_max_len: Annotated[int, Field(ge=100, le=10_000_000)] = 100_000
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="RELAY_BOX_", env_nested_delimiter="__", hide_input_in_errors=True
@@ -267,11 +279,13 @@ class Settings(BaseSettings):
     app: AppSettings = Field(default_factory=AppSettings)
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     redis: RedisSettings = Field(default_factory=RedisSettings)
+    rate_limit_redis: RedisSettings | None = None
     rate_limit: RateLimitSettings = Field(default_factory=RateLimitSettings)
     security: SecuritySettings = Field(default_factory=SecuritySettings)
     secrets: SecretSettings = Field(default_factory=SecretSettings)
     delivery: DeliveryPolicySettings = Field(default_factory=DeliveryPolicySettings)
     dispatcher: DispatcherSettings = Field(default_factory=DispatcherSettings)
+    retention: RetentionSettings = Field(default_factory=RetentionSettings)
     observability: ObservabilitySettings = Field(default_factory=ObservabilitySettings)
     worker: WorkerSettings = Field(default_factory=WorkerSettings)
 
@@ -283,7 +297,9 @@ class Settings(BaseSettings):
             raise ValueError(
                 "production requires a PostgreSQL DSN and Redis cluster nodes"
             )
-        if self.redis.remap_host:
+        if self.redis.remap_host or (
+            self.rate_limit_redis is not None and self.rate_limit_redis.remap_host
+        ):
             raise ValueError("production forbids Redis remapping")
         if (
             self.app.debug
@@ -302,6 +318,19 @@ class Settings(BaseSettings):
             raise ValueError(
                 "production requires explicit hosts and no unrestricted wildcards"
             )
+        for origin in self.app.cors_origins:
+            parsed = urlsplit(origin)
+            if (
+                parsed.scheme != "https"
+                or not parsed.netloc
+                or parsed.path
+                or parsed.query
+                or parsed.fragment
+                or any(char.isspace() for char in origin)
+            ):
+                raise ValueError(
+                    "production CORS origins must be exact https:// origins"
+                )
         return self
 
 
@@ -312,7 +341,5 @@ class WorkerRuntimeSettings(Settings):
             if self.database.dsn is None:
                 raise ValueError("production worker requires a PostgreSQL DSN")
             if self.redis.remap_host or self.app.debug:
-                raise ValueError(
-                    "production worker forbids Redis remapping and debug"
-                )
+                raise ValueError("production worker forbids Redis remapping and debug")
         return self

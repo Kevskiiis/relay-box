@@ -7,7 +7,13 @@ from pytest import MonkeyPatch
 
 from relay_box.core.validation import reject_duplicate_json_keys
 from relay_box.modules.endpoints import EndpointMatch
-from relay_box.modules.events import BacklogFull, EventConflict, EventService, fingerprint
+from relay_box.modules.events import (
+    BacklogFull,
+    EventConflict,
+    EventService,
+    fingerprint,
+)
+from relay_box.modules.events import repository as repo
 from relay_box.modules.events import service as event_service_module
 
 
@@ -38,7 +44,6 @@ def test_duplicate_keys_and_nonfinite_numbers_are_rejected() -> None:
 def test_accept_checks_idempotency_before_backlog_limit(
     monkeypatch: MonkeyPatch,
 ) -> None:
-    repo = event_service_module.repository
     digest = fingerprint("order.created", {"n": 1})
     monkeypatch.setattr(repo, "acquire_tenant_ingest_lock", AsyncMock())
     monkeypatch.setattr(
@@ -61,18 +66,25 @@ def test_accept_checks_idempotency_before_backlog_limit(
 
 
 def test_accept_zero_subscriptions_and_backlog_full(monkeypatch: MonkeyPatch) -> None:
-    repo = event_service_module.repository
     monkeypatch.setattr(repo, "acquire_tenant_ingest_lock", AsyncMock())
-    monkeypatch.setattr(repo, "find_event_by_idempotency_key", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        repo, "find_event_by_idempotency_key", AsyncMock(return_value=None)
+    )
     insert_event = AsyncMock()
     monkeypatch.setattr(repo, "insert_event", insert_event)
     create_delivery = AsyncMock(return_value=str(uuid4()))
     enqueue = AsyncMock()
-    monkeypatch.setattr(event_service_module, "create_planned_delivery", create_delivery)
-    monkeypatch.setattr(event_service_module, "enqueue_outbox_intent", enqueue)
-    monkeypatch.setattr(event_service_module, "count_active_backlog", AsyncMock(return_value=0))
     monkeypatch.setattr(
-        event_service_module, "list_matching_active_endpoints", AsyncMock(return_value=[])
+        event_service_module, "create_planned_delivery", create_delivery
+    )
+    monkeypatch.setattr(event_service_module, "enqueue_outbox_intent", enqueue)
+    monkeypatch.setattr(
+        event_service_module, "count_active_backlog", AsyncMock(return_value=0)
+    )
+    monkeypatch.setattr(
+        event_service_module,
+        "list_matching_active_endpoints",
+        AsyncMock(return_value=[]),
     )
 
     svc = EventService(FakeDB(), backlog_limit=1)  # type: ignore[arg-type]

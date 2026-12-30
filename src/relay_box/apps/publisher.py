@@ -17,7 +17,10 @@ from relay_box.config.settings import WorkerRuntimeSettings
 from relay_box.infrastructure.database import Database, Row
 from relay_box.infrastructure.redis import CLUSTER_FAILURES, Cluster
 from relay_box.infrastructure.stream_queue import DeliveryStream
-from relay_box.modules.deliveries import get_eligible_outbox_deliveries
+from relay_box.modules.deliveries import (
+    get_eligible_outbox_deliveries,
+    settle_stale_destination_deliveries,
+)
 from relay_box.modules.dispatcher import PostgresOutbox, Publisher
 from relay_box.modules.endpoints import purge_expired_previous_secrets
 from relay_box.observability.logging import configure_logging
@@ -104,6 +107,20 @@ async def run() -> None:
                     await purge_expired_previous_secrets(
                         database, limit=dispatcher_cfg.secret_purge_batch_size
                     )
+                    await settle_stale_destination_deliveries(
+                        database, limit=settings.delivery.url_change_settle_batch_size
+                    )
+                    await store.prune_published(
+                        older_than_days=settings.retention.outbox_published_retention_days,
+                        limit=settings.retention.cleanup_batch_size,
+                    )
+                    if settings.retention.stream_trim_enabled:
+                        trimmed = await stream.trim_consumed_before(
+                            settings.retention.stream_max_len
+                        )
+                        if trimmed:
+                            telemetry.queue_trimmed.inc(trimmed)
+                            logger.info("queue_stream_trimmed", trimmed_count=trimmed)
                     stats = await store.backlog_stats()
                     telemetry.outbox_pending.set(stats.pending_count)
                     telemetry.outbox_oldest_age.set(stats.oldest_eligible_age_seconds)

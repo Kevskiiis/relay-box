@@ -62,7 +62,9 @@ def error_response(
 async def _app_error(request: Request, exc: Exception) -> JSONResponse:
     if not isinstance(exc, AppError):
         raise exc
-    headers: dict[str, str] | None = {"Retry-After": "1"} if exc.status_code == 429 else None
+    headers: dict[str, str] | None = (
+        {"Retry-After": "1"} if exc.status_code == 429 else None
+    )
     return error_response(
         request, exc.status_code, exc.code, exc.message, exc.details, headers=headers
     )

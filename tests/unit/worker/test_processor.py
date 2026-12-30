@@ -113,3 +113,18 @@ async def test_destination_denied_is_permanent_and_lease_renews() -> None:
     assert store.complete.await_args is not None
     assert store.complete.await_args.args[1].kind == "permanent"
     stream.acknowledge.assert_awaited_once_with("3-0")
+
+
+@pytest.mark.anyio
+async def test_duplicate_after_lost_lease_does_not_ack_stale_worker() -> None:
+    job = StreamJob("4-0", uuid4(), 1)
+    stale_claim = DeliveryClaim(
+        job.delivery_id, 1, uuid4(), "https://example.com", b"{}", b"secret"
+    )
+    store, stream, transport = AsyncMock(), AsyncMock(), AsyncMock()
+    store.claim.return_value = ("claimed", stale_claim)
+    # Simulates another worker reclaiming & advancing generation before commit.
+    store.complete.return_value = False
+    transport.send.return_value = DeliveryResponse(200, b"ok")
+    await DeliveryWorker(store, stream, transport).process(job)
+    stream.acknowledge.assert_not_awaited()

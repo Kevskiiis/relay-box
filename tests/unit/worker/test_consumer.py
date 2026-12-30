@@ -34,12 +34,23 @@ async def test_consumer_bounds_concurrency_reports_invalid_and_drains() -> None:
 
     stream = AsyncMock()
     stream.pending_count.return_value = 4
-    stream.reclaim_batch.return_value = ("0-0", StreamBatch([], ["bad-1"]))
-    stream.read_batch.side_effect = [
-        StreamBatch(jobs, ["bad-2"]),
-        StreamBatch([], []),
-        StreamBatch([], []),
-    ]
+    reclaim_calls = 0
+    read_calls = 0
+
+    async def reclaim_batch(
+        *_args: object, **_kwargs: object
+    ) -> tuple[str, StreamBatch]:
+        nonlocal reclaim_calls
+        reclaim_calls += 1
+        return ("0-0", StreamBatch([], ["bad-1"] if reclaim_calls == 1 else []))
+
+    async def read_batch(*_args: object, **_kwargs: object) -> StreamBatch:
+        nonlocal read_calls
+        read_calls += 1
+        return StreamBatch(jobs, ["bad-2"]) if read_calls == 1 else StreamBatch([], [])
+
+    stream.reclaim_batch.side_effect = reclaim_batch
+    stream.read_batch.side_effect = read_batch
     worker = AsyncMock()
     worker.process.side_effect = process
 

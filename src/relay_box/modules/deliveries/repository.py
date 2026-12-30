@@ -22,9 +22,7 @@ DELIVERY_COLUMNS = (
 )
 
 
-async def count_active_backlog(
-    connection: AsyncConnection[Row], tenant_id: str
-) -> int:
+async def count_active_backlog(connection: AsyncConnection[Row], tenant_id: str) -> int:
     cursor = await connection.execute(
         """
         SELECT count(*)
@@ -570,6 +568,22 @@ async def apply_delivery_replay(
         """,
         (tenant_id, delivery_id, actor, new_generation),
     )
+
+
+async def list_pending_endpoint_revisions(
+    connection: AsyncConnection[Row], limit: int
+) -> list[tuple[str, str, int]]:
+    """Return bounded distinct (tenant_id, endpoint_id, destination_revision) tuples."""
+    cursor = await connection.execute(
+        """
+        SELECT DISTINCT tenant_id, endpoint_id, destination_revision
+        FROM deliveries
+        WHERE state IN ('pending', 'retrying')
+        LIMIT %s
+        """,
+        (limit,),
+    )
+    return [(str(row[0]), str(row[1]), int(row[2])) for row in await cursor.fetchall()]
 
 
 async def oldest_eligible_delivery_age_seconds(database: Database) -> float:

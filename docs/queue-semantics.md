@@ -16,9 +16,8 @@ pinned `redis>=8.2.1` async cluster client (`redis.asyncio.cluster.RedisCluster`
 - **Persistent consumer group:** Consumer group `relay-box-delivery-workers-v1`
   tracks per-message delivery and unacknowledged entries (PEL) independently of
   individual consumer lifespans.
-- **Legacy wake-up list:** The legacy `relay-box:{foundation}:wake` list is
-  used solely by the deprecated development-only synthetic drain (`src.worker`)
-  and is **never** used as the webhook delivery queue.
+- **Legacy wake-up list:** The legacy `relay-box:{foundation}:wake` list and
+  synthetic drain have been removed; Redis Streams is the sole delivery queue.
 
 ## Versioned job schema
 

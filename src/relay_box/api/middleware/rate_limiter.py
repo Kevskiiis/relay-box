@@ -29,11 +29,12 @@ async def rate_limit(
     policy = runtime.settings.rate_limit
     limit, window = _policy_for_kind(runtime, kind)
     try:
-        if runtime.redis is None:
+        limiter_backend = runtime.limiter_redis
+        if limiter_backend is None:
             raise RedisError("no limiter backend")
         subject = sha256(identity.encode("utf-8")).hexdigest()
         async with asyncio.timeout(2):
-            count, reset = await runtime.redis.take(f"{kind}:{subject}", window)
+            count, reset = await limiter_backend.take(f"{kind}:{subject}", window)
     except CLUSTER_FAILURES:
         runtime.telemetry.limiter.labels("error").inc()
         return (503 if policy.fail_closed else None), {}
